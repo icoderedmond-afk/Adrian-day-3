@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mini Snow Rider 3D - Progressive Difficulty</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #a0d8ef; }
+        #scoreBoard {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #111;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 28px;
+            font-weight: 900;
+            text-shadow: 2px 2px 4px rgba(255,255,255,0.7);
+            z-index: 100;
+        }
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ff3333;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 56px;
+            font-weight: 900;
+            text-shadow: 3px 3px 0 #000;
+            display: none;
+            text-align: center;
+            z-index: 100;
+        }
+        .subtitle { font-size: 24px; color: #fff; text-shadow: 2px 2px 0 #000; display: block; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div id="scoreBoard">Score: 0 | Level: 1</div>
+    <div id="gameOver">WIPEOUT!<span class="subtitle">Press F5 or Refresh to try again.</span></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // 1. Setup Scene, Camera, and Renderer
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0xa0d8ef, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 4, 8);
+        camera.lookAt(0, 0, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0xa0d8ef);
+        
+        // ENABLE SHADOWS
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // 2. Add Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(10, 20, 10);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        dirLight.shadow.camera.near = 0.5;
+        dirLight.shadow.camera.far = 50;
+        dirLight.shadow.camera.left = -20;
+        dirLight.shadow.camera.right = 20;
+        dirLight.shadow.camera.top = 20;
+        dirLight.shadow.camera.bottom = -20;
+        scene.add(dirLight);
+
+        // 3. Create the Player
+        const playerGeo = new THREE.BoxGeometry(1.2, 0.2, 2.5);
+        const playerMat = new THREE.MeshStandardMaterial({ color: 0xff3333, roughness: 0.3, metalness: 0.1 });
+        const player = new THREE.Mesh(playerGeo, playerMat);
+        player.position.y = 0.1;
+        player.castShadow = true;
+        scene.add(player);
+
+        // 4. Create the Snow Ground
+        const groundGeo = new THREE.PlaneGeometry(60, 2000);
+        const groundMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+        const ground = new THREE.Mesh(groundGeo, groundMat);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // 5. Game Variables & Physics
+        let obstacles = [];
+        let speed = 0.25;
+        let score = 0;
+        let level = 1;
+        let isGameOver = false;
+        const keys = { left: false, right: false };
+        
+        // Jump Variables
+        let isJumping = false;
+        let yVelocity = 0;
+        const gravity = -0.015;
+        const jumpStrength = 0.35;
+        const groundLevel = 0.1;
+
+        // Dynamic Spawning Control
+        let spawnDelay = 400; // Initial delay in ms
+
+        // 6. Controls
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft') keys.left = true;
+            if (e.key === 'ArrowRight') keys.right = true;
+            if (e.key === 'ArrowUp' && !isJumping && !isGameOver) {
+                isJumping = true;
+                yVelocity = jumpStrength;
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft') keys.left = false;
+            if (e.key === 'ArrowRight') keys.right = false;
+        });
+
+        // 7. Spawn Obstacles with Dynamic Size & Density
+        function spawnTree() {
+            const tree = new THREE.Group();
+
+            // Random scale multiplier based on score/level (trees get wider/taller as score rises)
+            const scale = 1 + Math.min((score / 500) * 0.5, 0.8);
+
+            // Tree Trunk
+            const trunkGeo = new THREE.CylinderGeometry(0.3 * scale, 0.4 * scale, 1.5 * scale);
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033 });
+            const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+            trunk.position.y = (0.75 * scale);
+            trunk.castShadow = true;
+            tree.add(trunk);
+
+            // Tree Leaves (Cone)
+            const leavesGeo = new THREE.ConeGeometry(1.5 * scale, 3 * scale, 8);
+            const leavesMat = new THREE.MeshStandardMaterial({ color: 0x228b22, flatShading: true });
+            const leaves = new THREE.Mesh(leavesGeo, leavesMat);
+            leaves.position.y = (2.5 * scale);
+            leaves.castShadow = true;
+            tree.add(leaves);
+
+            // Store bounding radius for scaled collision checking
+            tree.userData = { radius: 1.2 * scale, scale: scale };
+
+            // Random position ahead of the player
+            tree.position.x = (Math.random() - 0.5) * 20;
+            tree.position.z = -80;
+            
+            scene.add(tree);
+            obstacles.push(tree);
+        }
+
+        // Dynamic Recursive Spawner (replaces static setInterval)
+        function scheduleNextSpawn() {
+            if (isGameOver) return;
+            spawnTree();
+            
+            // Calculate delay based on score: decreases down to a 180ms minimum
+            spawnDelay = Math.max(180, 400 - Math.floor(score / 20) * 15);
+            setTimeout(scheduleNextSpawn, spawnDelay);
+        }
+        scheduleNextSpawn();
+
+        // 8. Game Loop
+        function animate() {
+            if (isGameOver) return;
+            requestAnimationFrame(animate);
+
+            // Left/Right Movement
+            if (keys.left && player.position.x > -9) player.position.x -= 0.2;
+            if (keys.right && player.position.x < 9) player.position.x += 0.2;
+
+            // Jump Physics
+            if (isJumping) {
+                player.position.y += yVelocity;
+                yVelocity += gravity;
+
+                if (player.position.y <= groundLevel) {
+                    player.position.y = groundLevel;
+                    isJumping = false;
+                    yVelocity = 0;
+                }
+            }
+
+            // Move Obstacles and Check Collisions
+            for (let i = 0; i < obstacles.length; i++) {
+                obstacles[i].position.z += speed;
+
+                const playerPos = new THREE.Vector3(player.position.x, player.position.y, player.position.z);
+                const treeBasePos = new THREE.Vector3(obstacles[i].position.x, groundLevel, obstacles[i].position.z);
+                
+                const dist = playerPos.distanceTo(treeBasePos);
+                const minDistance = obstacles[i].userData.radius || 1.5;
+                const clearHeight = 1.8 * (obstacles[i].userData.scale || 1.0);
+                
+                // Collision check incorporating tree scale
+                if (dist < minDistance && player.position.y < clearHeight) {
+                    isGameOver = true;
+                    document.getElementById('gameOver').style.display = 'block';
+                }
+
+                // Remove old trees behind camera and grant points
+                if (obstacles[i].position.z > 15) {
+                    scene.remove(obstacles[i]);
+                    obstacles.splice(i, 1);
+                    i--;
+                    
+                    score += 10;
+                    level = Math.floor(score / 100) + 1;
+                    
+                    document.getElementById('scoreBoard').innerText = `Score: ${score} | Level: ${level}`;
+                    
+                    // Acceleration scales with score progression
+                    speed += 0.0025; 
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Handle Window Resize
+        window.addEventListener('resize', () => {
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+        });
+
+        animate();
+    </script>
+</body>
+</html>
